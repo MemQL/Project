@@ -1,0 +1,91 @@
+# Only HTTP needs a service for the extra roles. The mesh connects to pod IPs.
+apiVersion: v1
+kind: Service
+metadata: {name: sites}
+spec:
+  selector: {app.kubernetes.io/name: sites}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: workbench}
+spec:
+  selector: {app.kubernetes.io/name: workbench}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: instance
+spec:
+  tls:
+    - hosts: ["identity.{{.Domain}}", "api.{{.Domain}}"]
+      secretName: endpoints-tls
+    - hosts: ["{{.Domain}}", "*.{{.Domain}}"]
+      secretName: sites-tls
+  rules:
+    - host: identity.{{.Domain}}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: identity, port: {name: http}}
+    - host: api.{{.Domain}}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: api, port: {name: http}}
+    - host: "{{.Domain}}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: sites, port: {name: http}}
+    - host: "*.{{.Domain}}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: sites, port: {name: http}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grpc
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: GRPC
+spec:
+  tls:
+    - hosts: ["grpc.{{.Domain}}"]
+      secretName: endpoints-tls
+  rules:
+    - host: grpc.{{.Domain}}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: api, port: {name: grpc}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workbench
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: workbench}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: api}
+      ports: [{port: 8080}]
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/part-of: memql}
+      ports: [{port: 50051}, {port: 9090}]

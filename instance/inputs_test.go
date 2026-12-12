@@ -1,0 +1,67 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+const config = `{"namespace":"demo","domain":"demo.example.test","repository":"https://git.example.test/unit/demo.git","revision":"release/v1"}`
+
+func TestSettings(t *testing.T) {
+	if _, err := parseSettings([]byte(config)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", config + "{}", strings.Replace(config, "{", `{"unexpected":true,`, 1), strings.Replace(config, "{", `{"namespace":"other",`, 1), strings.Replace(config, "namespace", "Namespace", 1), strings.Replace(config, "{", `{"operatorClient":null,`, 1)} {
+		if _, err := parseSettings([]byte(bad)); err == nil {
+			t.Error("accepted invalid JSON settings")
+		}
+	}
+	for good, invalid := range map[string][]string{
+		`"demo"`:                                 {`"default"`, `"argocd"`, `"kube-system"`, `"kube-other"`, `"A"`, `"demo-"`, `"-demo"`, `"a.b"`, `"../demo"`, `""`, fmt.Sprintf("%q", strings.Repeat("a", 64))},
+		"demo.example.test":                      {"example", "127.0.0.1", "*.example.test", "-bad.example.test", "good..test", "https://demo.example.test", "good.example.test:443", "foo.example.test\\n  x: y"},
+		"https://git.example.test/unit/demo.git": {"http://git.example.test/a/b", "https://u:pass@git.example.test/a/b", "https://git.example.test/org/../b", "https://git.example.test/org/b?t=one", "https://git.example.test/org/b#secret", "https://git.example.test/org/b%2fmore"},
+		"release/v1":                             {"main..other", "--help", "*", "HEAD~1", "/main", "main/", "a//b", "a/.b", "a.lock", "foo\\nsource: other"},
+	} {
+		for _, bad := range invalid {
+			if _, err := parseSettings([]byte(strings.Replace(config, good, bad, 1))); err == nil {
+				t.Errorf("accepted %q", bad)
+			}
+		}
+	}
+}
+
+func TestRequireFullDigestReceipt(t *testing.T) {
+	var sections []string
+	for _, group := range []string{"engine", "os"} {
+		roles := []string{"api", "identity", "database"}
+		if group == "os" {
+			roles = []string{"api", "identity", "sites", "workbench"}
+		}
+		var images []string
+		for i, name := range roles {
+			images = append(images, fmt.Sprintf(`"%s":"registry.example.test:5000/project/%s-%s@sha256:%064x"`, name, group, name, i+1))
+		}
+		sections = append(sections, fmt.Sprintf(`"%s":{%s}`, group, strings.Join(images, ",")))
+	}
+	raw := "{" + strings.Join(sections, ",") + "}"
+	if _, err := parsePins([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		"{}", raw + "{}", strings.Replace(raw, `"api"`, `"Api"`, 1),
+		strings.Replace(raw, "os-sites@", "os-api@", 1),
+		strings.Replace(raw, "engine-api@", "engine-api:latest@", 1),
+		strings.Replace(raw, "@sha256:", "@sha512:", 1),
+		strings.Replace(raw, "@sha256:0", "@sha256:", 1),
+		strings.Replace(raw, "registry.", "credentials@registry.", 1),
+		strings.Replace(raw, "registry.", "https://registry.", 1),
+		strings.Replace(raw, "/project/", "/../", 1),
+		strings.Replace(raw, `"os":{`, `"os":{"sites":"bad",`, 1),
+		strings.Replace(raw, `"os":{`, `"os":{"extra":"also bad",`, 1),
+	} {
+		if _, err := parsePins([]byte(bad)); err == nil {
+			t.Errorf("accepted invalid receipt")
+		}
+	}
+}

@@ -12,7 +12,9 @@ package.
 
 | Command | What it does |
 |---|---|
-| `make test` | Runs every test. |
+| `make test` | Tests the starter and an instance made with it. Requires kubectl with Kustomize. |
+| `make build` | Checks that the starter builds. |
+| `make init` | Creates a new PROJECT_DIR from PROJECT_CONFIG (settings JSON) and IMAGE_PINS (the seven-image receipt). |
 
 ## Rules
 

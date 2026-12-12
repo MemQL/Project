@@ -1,0 +1,31 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: "{{.Namespace}}"
+  namespace: argocd
+spec:
+  sourceRepos: ["{{.Repository}}"]
+  destinations:
+    - namespace: "{{.Namespace}}"
+      server: https://kubernetes.default.svc
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: Service}
+    - {group: apps, kind: Deployment}
+    - {group: networking.k8s.io, kind: Ingress}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: "{{.Namespace}}"
+  namespace: argocd
+spec:
+  project: "{{.Namespace}}"
+  source:
+    repoURL: "{{.Repository}}"
+    targetRevision: "{{.Revision}}"
+    path: deploy/k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: "{{.Namespace}}"

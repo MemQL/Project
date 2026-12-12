@@ -1,0 +1,91 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: "{{.Namespace}}"
+resources:
+  - shared
+  - sites
+  - workbench
+  - ingress.yaml
+configMapGenerator:
+  - name: instance-config
+    envs: [config.env]
+patches:
+  # The platform supplies a namespace-local, shared read/write volume.
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: instance-files}
+      $patch: delete
+{{- range $role, $image := .Images }}
+  - target: {kind: Deployment, name: {{$role}}, labelSelector: "{{if eq $role "api"}}!app.kubernetes.io/name{{else if ne $role "identity"}}app.kubernetes.io/name={{$role}}{{end}}"}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: {{$role}}
+        annotations:
+          argocd.argoproj.io/sync-wave: "{{if eq $role "identity"}}1{{else if eq $role "api"}}2{{else}}3{{end}}"
+      spec:
+        template:
+          spec:
+            containers:
+              - name: node
+                image: "{{$image}}"
+                imagePullPolicy: Always
+{{- end }}
+  # The API must verify the workbench's HTTPS certificate. Mount only the
+  # trust anchor here, keeping the server key and the builder off the API.
+  - target: {kind: Deployment, name: api, labelSelector: "!app.kubernetes.io/name"}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: node
+                env:
+                  - {name: MEMQL_DEPLOYABLES_BUILD_URL, value: "https://workbench:8080"}
+                  - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/memql/build-ca"}
+                volumeMounts:
+                  - {name: build-ca, mountPath: /etc/memql/build-ca, readOnly: true}
+            volumes:
+              - name: build-ca
+                secret:
+                  secretName: workbench-tls
+                  items: [{key: ca.crt, path: ca.crt}]
+  # The isolated daemon is provisioned separately and must have the pinned
+  # build image preloaded. The worker streams input and output over mTLS.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: workbench}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: node
+                readinessProbe:
+                  httpGet: {scheme: HTTPS}
+                env:
+                  - {name: MEMQL_HTTP_TLS_CERT_FILE, value: /etc/memql/workbench/tls.crt}
+                  - {name: MEMQL_HTTP_TLS_KEY_FILE, value: /etc/memql/workbench/tls.key}
+                  - {name: MEMQL_DEPLOYABLES_BUILD_IMAGE, value: "{{.Images.workbench}}"}
+                  - {name: MEMQL_DEPLOYABLES_BUILD_NETWORK, value: "none"}
+                  - {name: DOCKER_HOST, value: "tcp://builder:2376"}
+                  - {name: DOCKER_TLS_VERIFY, value: "1"}
+                  - {name: DOCKER_CERT_PATH, value: /etc/memql/builder}
+                volumeMounts:
+                  - {name: server, mountPath: /etc/memql/workbench, readOnly: true}
+                  - {name: builder, mountPath: /etc/memql/builder, readOnly: true}
+            volumes:
+              - name: server
+                secret: {secretName: workbench-tls}
+              - name: builder
+                secret:
+                  secretName: workbench-builder
+                  items:
+                    - {key: ca.pem, path: ca.pem}
+                    - {key: cert.pem, path: cert.pem}
+                    - {key: key.pem, path: key.pem}

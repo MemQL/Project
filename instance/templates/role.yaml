@@ -1,0 +1,46 @@
+# Inherit the released API pod, including its security context, DB and files.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../shared]
+labels:
+  - pairs: {app.kubernetes.io/name: {{.Role}}}
+    includeSelectors: true
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: identity}
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata: {name: identity}
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: instance-files}
+      $patch: delete
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata: {name: api}
+      $patch: delete
+  - target: {kind: Deployment, name: api}
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: {{.Role}}
+  - target: {kind: Deployment}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: node}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: node
+                env:
+                  - {name: MEMQL_NODE_TYPE, value: {{.Role}}}
+                  - {name: MEMQL_PARENT_ADDRESS, value: "api:9090"}
