@@ -1,4 +1,4 @@
-package main
+package starter
 
 import (
 	"bytes"
@@ -14,6 +14,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 )
+
+// starterDir is the starter's own checkout, two folders up from this test.
+const starterDir = "../.."
 
 func makeIn(t *testing.T, dir string, wantSuccess bool, args ...string) string {
 	t.Helper()
@@ -72,7 +75,7 @@ func projectInput(t *testing.T) (string, []string, map[string]map[string]string)
 
 func TestStartAndRenderSharedInstance(t *testing.T) {
 	out, args, pins := projectInput(t)
-	makeIn(t, ".", true, args...)
+	makeIn(t, starterDir, true, args...)
 	makeIn(t, out, true, "test")
 	makeIn(t, out, true, "build")
 	if !strings.Contains(read(t, out, "go.mod"), "go 1.26.8\n\ntoolchain go1.27.5\n") {
@@ -84,7 +87,7 @@ func TestStartAndRenderSharedInstance(t *testing.T) {
 	if got := read(t, out, "memql-package.yaml"); got != "formatVersion: 1\nname: demo\n" {
 		t.Errorf("package = %q", got)
 	}
-	for _, name := range []string{".git", "clients", "AGENTS.md", "starter_test.go"} {
+	for _, name := range []string{".git", "clients", "AGENTS.md", "tests"} {
 		if _, err := os.Lstat(filepath.Join(out, name)); !os.IsNotExist(err) {
 			t.Errorf("unexpected %s", name)
 		}
@@ -97,7 +100,7 @@ func TestStartAndRenderSharedInstance(t *testing.T) {
 	checkArgo(t, makeIn(t, out, true, "render-argocd"))
 
 	write(t, out, "owner-file", "keep")
-	makeIn(t, ".", false, args...)
+	makeIn(t, starterDir, false, args...)
 	if read(t, out, "owner-file") != "keep" {
 		t.Fatal("reinitialized existing project")
 	}
@@ -121,7 +124,7 @@ func TestStartAndRenderSharedInstance(t *testing.T) {
 
 func TestGenerateDoesNotFollowPackageLinks(t *testing.T) {
 	out, args, _ := projectInput(t)
-	makeIn(t, ".", true, args...)
+	makeIn(t, starterDir, true, args...)
 	target := filepath.Join(out, "deploy/k8s/config.env")
 	write(t, out, "owner-file", "keep")
 	if err := os.Remove(target); err != nil {
@@ -157,7 +160,7 @@ func TestGenerateDoesNotFollowPackageLinks(t *testing.T) {
 func TestInvalidInputDoesNotCreateProjectOrPrintInput(t *testing.T) {
 	out, args, _ := projectInput(t)
 	write(t, filepath.Dir(out), "config.json", `{"domain":"example.test","password":"do-not-print"}`)
-	result := makeIn(t, ".", false, args...)
+	result := makeIn(t, starterDir, false, args...)
 	if strings.Contains(result, "do-not-print") {
 		t.Error("printed input")
 	}
