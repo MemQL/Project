@@ -18,6 +18,10 @@ type settings struct {
 	Repository string `json:"repository"`
 	Revision   string `json:"revision"`
 	Operator   string `json:"operatorClient,omitempty"`
+	// CustomDomainIssuer names the cert-manager ClusterIssuer that issues
+	// the certificates of custom domains. Without one, custom domains stop
+	// before issuing and say so.
+	CustomDomainIssuer string `json:"customDomainIssuer,omitempty"`
 }
 
 var (
@@ -25,6 +29,8 @@ var (
 	part     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 	pathPart = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*$`)
 	sha      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// resourceName is a Kubernetes object name: DNS labels joined by dots.
+	resourceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 )
 
 func hostname(s string) bool {
@@ -70,11 +76,19 @@ func fields(raw []byte, allowed map[string]any) bool {
 
 func parseSettings(raw []byte) (settings, error) {
 	var s settings
+	var issuer *string
 	if !fields(raw, map[string]any{
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
+		"customDomainIssuer": &issuer,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
+	}
+	if issuer != nil {
+		if len(*issuer) > 253 || !resourceName.MatchString(*issuer) {
+			return settings{}, errors.New("expected the name of a certificate issuer")
+		}
+		s.CustomDomainIssuer = *issuer
 	}
 	if !label.MatchString(s.Namespace) || s.Namespace == "argocd" || s.Namespace == "default" || strings.HasPrefix(s.Namespace, "kube-") {
 		return settings{}, errors.New("expected a dedicated namespace")

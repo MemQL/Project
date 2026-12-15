@@ -31,6 +31,23 @@ func TestSettings(t *testing.T) {
 	}
 }
 
+func TestCustomDomainIssuerSetting(t *testing.T) {
+	s, err := parseSettings([]byte(config))
+	if err != nil || s.CustomDomainIssuer != "" {
+		t.Fatalf("unset issuer: %q, %v", s.CustomDomainIssuer, err)
+	}
+	with := func(value string) string { return strings.Replace(config, "{", `{"customDomainIssuer":`+value+`,`, 1) }
+	s, err = parseSettings([]byte(with(`"acme-example.v2"`)))
+	if err != nil || s.CustomDomainIssuer != "acme-example.v2" {
+		t.Fatalf("issuer: %q, %v", s.CustomDomainIssuer, err)
+	}
+	for _, bad := range []string{`null`, `""`, `"Acme"`, `"-acme"`, `"acme-"`, `"acme_example"`, `"a..b"`, `"acme example"`, `"acme\nx: y"`, fmt.Sprintf("%q", strings.Repeat("a", 254)), `1`} {
+		if _, err := parseSettings([]byte(with(bad))); err == nil {
+			t.Errorf("accepted issuer %s", bad)
+		}
+	}
+}
+
 func TestRequireFullDigestReceipt(t *testing.T) {
 	var sections []string
 	for _, group := range []string{"engine", "os"} {

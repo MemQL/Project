@@ -1,0 +1,40 @@
+# The workbench runs the custom-domain sweep: it alone reaches the Kubernetes
+# API, under its own account, and only to manage the routes and certificates
+# of custom domains in this namespace. For each verified hostname the sweep
+# applies one exact-host Ingress and one cert-manager Certificate, reads the
+# Certificate's Ready condition before calling the domain live, and deletes
+# both on removal.
+#
+# Object names are derived per binding, so the rules name kinds, not
+# resourceNames (which RBAC ignores for list anyway). There is no grant on
+# Secrets: the ingress controller reads the certificate's key, the workbench
+# never does.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workbench
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: custom-domains
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: custom-domains
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: custom-domains
+subjects:
+  - kind: ServiceAccount
+    name: workbench
+    namespace: "{{.Namespace}}"

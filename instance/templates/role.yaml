@@ -1,7 +1,7 @@
 # Inherit the released API pod, including its security context, DB and files.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-resources: [../shared]
+resources: [../shared{{if eq .Role "workbench"}}, access.yaml{{end}}]
 labels:
   - pairs: {app.kubernetes.io/name: {{.Role}}}
     includeSelectors: true
@@ -44,3 +44,15 @@ patches:
                 env:
                   - {name: MEMQL_NODE_TYPE, value: {{.Role}}}
                   - {name: MEMQL_PARENT_ADDRESS, value: "api:9090"}
+{{- if eq .Role "workbench"}}
+  - target: {kind: Deployment}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: node}
+      spec:
+        template:
+          spec:
+            serviceAccountName: workbench
+            automountServiceAccountToken: true
+{{- end}}

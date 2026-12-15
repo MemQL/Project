@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -65,7 +66,7 @@ func projectInput(t *testing.T) (string, []string, map[string]map[string]string)
 		t.Fatal(err)
 	}
 	write(t, root, "pins.json", string(raw))
-	write(t, root, "config.json", `{"namespace":"demo","domain":"demo.example.test","repository":"https://git.example.test/unit/demo.git","revision":"main"}`)
+	write(t, root, "config.json", `{"namespace":"demo","domain":"demo.example.test","repository":"https://git.example.test/unit/demo.git","revision":"main","customDomainIssuer":"acme-example"}`)
 	return out, []string{"init", "PROJECT_DIR=" + out, "PROJECT_CONFIG=" + filepath.Join(root, "config.json"), "IMAGE_PINS=" + filepath.Join(root, "pins.json")}, pins
 }
 
@@ -215,6 +216,7 @@ func checkInstance(t *testing.T, raw string, pins map[string]string) {
 	svc := map[string]bool{}
 	config := ""
 	mappings := map[string]string{}
+	access := map[string]bool{}
 	for _, obj := range resources(t, raw) {
 		if at(t, obj, "metadata", "namespace") != "demo" {
 			t.Fatalf("wrong namespace in %s", obj["kind"])
@@ -234,8 +236,17 @@ func checkInstance(t *testing.T, raw string, pins map[string]string) {
 			if at(t, c, "image") != pins[name] || at(t, c, "imagePullPolicy") != "Always" {
 				t.Errorf("wrong image for %s", name)
 			}
-			if at(t, pod, "automountServiceAccountToken") != false || at(t, pod, "securityContext", "runAsNonRoot") != true || at(t, c, "securityContext", "allowPrivilegeEscalation") != false {
+			if at(t, pod, "securityContext", "runAsNonRoot") != true || at(t, c, "securityContext", "allowPrivilegeEscalation") != false {
 				t.Errorf("lost security context %s", name)
+			}
+			// Only the workbench reaches the Kubernetes API, under its own
+			// account, to manage the routes and certificates of custom domains.
+			if name == "workbench" {
+				if at(t, pod, "automountServiceAccountToken") != true || at(t, pod, "serviceAccountName") != "workbench" {
+					t.Errorf("workbench must run as its own service account")
+				}
+			} else if at(t, pod, "automountServiceAccountToken") != false || pod.(object)["serviceAccountName"] != nil {
+				t.Errorf("%s must not reach the Kubernetes API", name)
 			}
 			env := map[string]any{}
 			for _, entry := range at(t, c, "env").([]any) {
@@ -301,6 +312,9 @@ func checkInstance(t *testing.T, raw string, pins map[string]string) {
 			if at(t, obj, "data", "MEMQL_IDENTITY_BASE_URL") != "https://identity.demo.example.test" || at(t, obj, "data", "MEMQL_DOMAIN") != "demo.example.test" {
 				t.Fatal("bad identity configuration")
 			}
+			if at(t, obj, "data", "MEMQL_CUSTOM_DOMAIN_ACME_ISSUER") != "acme-example" {
+				t.Fatal("custom domains do not name the project's certificate issuer")
+			}
 		case "Ingress":
 			hosts := map[string]bool{}
 			for _, entry := range at(t, obj, "spec", "tls").([]any) {
@@ -320,9 +334,32 @@ func checkInstance(t *testing.T, raw string, pins map[string]string) {
 				mappings[host] = fmt.Sprint(at(t, service, "name"), "/", at(t, service, "port", "name"))
 			}
 		case "NetworkPolicy":
+		case "ServiceAccount":
+			if name != "workbench" || access["account"] {
+				t.Fatalf("unexpected service account %s", name)
+			}
+			access["account"] = true
+		case "Role":
+			want := []any{
+				object{"apiGroups": []any{"networking.k8s.io"}, "resources": []any{"ingresses"}, "verbs": []any{"get", "list", "create", "update", "patch", "delete"}},
+				object{"apiGroups": []any{"cert-manager.io"}, "resources": []any{"certificates"}, "verbs": []any{"get", "list", "create", "update", "patch", "delete"}},
+			}
+			if name != "custom-domains" || access["role"] || !reflect.DeepEqual(at(t, obj, "rules"), want) {
+				t.Fatalf("unexpected role %s: %v", name, obj["rules"])
+			}
+			access["role"] = true
+		case "RoleBinding":
+			subjects := []any{object{"kind": "ServiceAccount", "name": "workbench", "namespace": "demo"}}
+			if name != "custom-domains" || access["binding"] || at(t, obj, "roleRef", "kind") != "Role" || at(t, obj, "roleRef", "name") != "custom-domains" || !reflect.DeepEqual(at(t, obj, "subjects"), subjects) {
+				t.Fatalf("unexpected role binding %s", name)
+			}
+			access["binding"] = true
 		default:
 			t.Fatalf("unexpected resource %v", obj["kind"])
 		}
+	}
+	if !access["account"] || !access["role"] || !access["binding"] {
+		t.Fatalf("the workbench's access to custom domains is incomplete: %v", access)
 	}
 	if len(dep) != 4 || len(svc) != 4 || config == "" || strings.Count(raw, "name: "+config) != 5 {
 		t.Fatal("expected four nodes with services and a shared config")
@@ -355,6 +392,15 @@ func checkArgo(t *testing.T, raw string) {
 		case "AppProject":
 			if at(t, spec, "sourceRepos", "0") != repo || at(t, spec, "destinations", "0", "namespace") != "demo" || at(t, spec, "clusterResourceWhitelist") != nil || at(t, spec, "namespaceResourceWhitelist") == nil {
 				t.Fatal("project mis-scoped")
+			}
+			kinds := []string{}
+			for _, entry := range at(t, spec, "namespaceResourceWhitelist").([]any) {
+				kinds = append(kinds, fmt.Sprint(at(t, entry, "group"), "/", at(t, entry, "kind")))
+			}
+			want := []string{"/ConfigMap", "/Service", "apps/Deployment", "networking.k8s.io/Ingress", "networking.k8s.io/NetworkPolicy",
+				"/ServiceAccount", "rbac.authorization.k8s.io/Role", "rbac.authorization.k8s.io/RoleBinding"}
+			if !reflect.DeepEqual(kinds, want) {
+				t.Fatalf("project admits %v, want %v", kinds, want)
 			}
 		}
 	}

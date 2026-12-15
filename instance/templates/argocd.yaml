@@ -14,6 +14,9 @@ spec:
     - {group: apps, kind: Deployment}
     - {group: networking.k8s.io, kind: Ingress}
     - {group: networking.k8s.io, kind: NetworkPolicy}
+    - {group: "", kind: ServiceAccount}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

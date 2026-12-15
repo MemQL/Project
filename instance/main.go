@@ -109,7 +109,7 @@ func start(dir string, s settings, config, raw []byte, out files) error {
 		}
 		out[name] = data
 	}
-	for _, name := range []string{"argocd.yaml", "config.env", "ingress.yaml", "kustomization.yaml", "role.yaml", "project.Makefile"} {
+	for _, name := range []string{"access.yaml", "argocd.yaml", "config.env", "ingress.yaml", "kustomization.yaml", "role.yaml", "project.Makefile"} {
 		data, err := templates.ReadFile("templates/" + name)
 		if err != nil {
 			return err
@@ -231,6 +231,7 @@ func manifests(s settings, p receipt) (files, error) {
 		"k8s/config.env":                   "config.env",
 		"k8s/sites/kustomization.yaml":     "role.yaml",
 		"k8s/workbench/kustomization.yaml": "role.yaml",
+		"k8s/workbench/access.yaml":        "access.yaml",
 		"k8s/ingress.yaml":                 "ingress.yaml",
 		"argocd/application.yaml":          "argocd.yaml",
 	} {
