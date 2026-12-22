@@ -32,6 +32,12 @@ patches:
               - name: node
                 image: "{{$image}}"
                 imagePullPolicy: Always
+{{- with $.Switches $role }}
+                env:
+{{- range . }}
+                  - {name: {{.}}, value: "on"}
+{{- end }}
+{{- end }}
 {{- end }}
   # The API must verify the workbench's HTTPS certificate. Mount only the
   # trust anchor here, keeping the server key and the builder off the API.

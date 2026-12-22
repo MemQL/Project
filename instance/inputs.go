@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -31,6 +32,9 @@ type settings struct {
 	// one that reaches only a package registry. The isolated daemon has to
 	// have it. Without one, builds have no network.
 	BuildNetwork string `json:"buildNetwork,omitempty"`
+	// Features names the optional parts of MemQL/OS that the project turns
+	// on, from the list below. Without it, all of them stay off.
+	Features []string `json:"features,omitempty"`
 }
 
 var (
@@ -41,6 +45,36 @@ var (
 	// resourceName is a Kubernetes object name: DNS labels joined by dots.
 	resourceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 )
+
+// A feature is an optional part of MemQL/OS, off until a project names it.
+type feature struct {
+	name  string // in project.json
+	key   string // its switch, on the API
+	sites bool   // the sites node reads the switch too
+	needs string // the feature without which it does nothing
+}
+
+// The SQL files named here are in MemQL/OS, with a page beside them. Install a
+// feature's tables before turning it on.
+var features = []feature{
+	// Counts the requests to the public sites. Its table is in
+	// deployables/health/schema.sql.
+	{"publicRequestHealth", "MEMQL_PUBLIC_REQUEST_HEALTH", true, ""},
+	// Counts visitors who agreed to it. Its table is in
+	// deployables/health/audience.sql. Settle first what a site may collect
+	// and how long that is kept.
+	{"consentedAudience", "MEMQL_CONSENTED_AUDIENCE", true, "publicRequestHealth"},
+	// Sends inference requests to paired machines. Makes its own tables.
+	{"fleet", "MEMQL_FLEET", true, ""},
+	// Offers changes on the generated pages, which only show things without it.
+	{"generatedChanges", "MEMQL_GENERATED_CHANGES", false, ""},
+	// Lets merchants work on product reviews. Its tables are in
+	// deployables/reviews.sql. The sites node stays without the switch: there
+	// it would let the sites show them.
+	{"productReviews", "MEMQL_PRODUCT_REVIEWS", false, ""},
+	// Suggests changes to the interface's look, through Fleet.
+	{"fleetPreview", "MEMQL_FLEET_PREVIEW", false, "fleet"},
+}
 
 func hostname(s string) bool {
 	if len(s) > 253 || s == "" {
@@ -90,6 +124,7 @@ func parseSettings(raw []byte) (settings, error) {
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
 		"customDomainIssuer": &issuer, "ingressClass": &class, "buildNetwork": &network,
+		"features": &s.Features,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
 	}
@@ -112,6 +147,15 @@ func parseSettings(raw []byte) (settings, error) {
 			return settings{}, errors.New("expected the name of an isolated build network")
 		}
 		s.BuildNetwork = *network
+	}
+	for i, name := range s.Features {
+		n := slices.IndexFunc(features, func(f feature) bool { return f.name == name })
+		if n < 0 || slices.Contains(s.Features[:i], name) {
+			return settings{}, fmt.Errorf("unknown or repeated feature %q", name)
+		}
+		if needs := features[n].needs; needs != "" && !slices.Contains(s.Features, needs) {
+			return settings{}, fmt.Errorf("the feature %s needs %s", name, needs)
+		}
 	}
 	if !label.MatchString(s.Namespace) || s.Namespace == "argocd" || s.Namespace == "default" || strings.HasPrefix(s.Namespace, "kube-") {
 		return settings{}, errors.New("expected a dedicated namespace")
@@ -144,6 +188,16 @@ func parseSettings(raw []byte) (settings, error) {
 		return settings{}, errors.New("invalid operator client ID")
 	}
 	return s, nil
+}
+
+// Switches lists the switches of the project's features that a node reads.
+func (s settings) Switches(node string) (on []string) {
+	for _, f := range features {
+		if slices.Contains(s.Features, f.name) && (node == "api" || node == "sites" && f.sites) {
+			on = append(on, f.key)
+		}
+	}
+	return on
 }
 
 type receipt struct {

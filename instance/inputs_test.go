@@ -82,6 +82,21 @@ func TestBuildNetworkSetting(t *testing.T) {
 	}
 }
 
+func TestFeaturesSetting(t *testing.T) {
+	with := func(value string) string { return strings.Replace(config, "{", `{"features":`+value+`,`, 1) }
+	for _, good := range []string{`[]`, `["fleet"]`, `["fleetPreview","fleet"]`, `["publicRequestHealth","consentedAudience"]`} {
+		if _, err := parseSettings([]byte(with(good))); err != nil {
+			t.Errorf("refused features %s: %v", good, err)
+		}
+	}
+	// The last two do nothing without the feature they build on.
+	for _, bad := range []string{`null`, `"fleet"`, `{"fleet":true}`, `[1]`, `[null]`, `[""]`, `["Fleet"]`, `["MEMQL_FLEET"]`, `["fleet","fleet"]`, `["fleetPreview"]`, `["consentedAudience","fleet"]`} {
+		if _, err := parseSettings([]byte(with(bad))); err == nil {
+			t.Errorf("accepted features %s", bad)
+		}
+	}
+}
+
 func TestRequireFullDigestReceipt(t *testing.T) {
 	var sections []string
 	for _, group := range []string{"engine", "os"} {
