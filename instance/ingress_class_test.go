@@ -5,6 +5,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func rendered(t *testing.T, project string) (files, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	images := map[string]string{"api": "fixture", "identity": "fixture", "sites": "fixture", "workbench": "fixture"}
+	images := map[string]string{"api": "fixture-api", "identity": "fixture-identity", "sites": "fixture-sites", "workbench": "fixture-workbench"}
 	f, err := manifests(s, receipt{OS: images})
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,21 @@ func rendered(t *testing.T, project string) (files, []byte) {
 		t.Fatalf("kubectl kustomize: %v", err)
 	}
 	return f, out
+}
+
+// nodes finds the Deployment of each node in what the cluster gets.
+func nodes(t *testing.T, out []byte) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	for _, doc := range strings.Split(string(out), "\n---\n") {
+		if strings.Contains(doc, "kind: Deployment\n") {
+			found[regexp.MustCompile(`(?m)^  name: (.+)$`).FindStringSubmatch(doc)[1]] = doc
+		}
+	}
+	if len(found) != 4 {
+		t.Fatalf("expected four nodes, found %d", len(found))
+	}
+	return found
 }
 
 // An ingress controller ignores an Ingress that names no class, unless its own

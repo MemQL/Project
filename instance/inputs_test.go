@@ -97,6 +97,34 @@ func TestFeaturesSetting(t *testing.T) {
 	}
 }
 
+func TestHostedPipelineSetting(t *testing.T) {
+	image := "registry.example.test:5000/unit/steps@sha256:" + strings.Repeat("a", 64)
+	with := func(features, pipeline string) string {
+		return strings.Replace(config, "{", `{"features":[`+features+`],"hostedPipeline":`+pipeline+`,`, 1)
+	}
+	good := `{"package":"shop","image":"` + image + `"}`
+	project := with(`"generatedChanges"`, good)
+	if _, err := parseSettings([]byte(project)); err != nil {
+		t.Fatal(err)
+	}
+	// Nobody could confirm a run without the changes, and the Jobs run in a
+	// namespace with a longer name.
+	bad := []string{with("", good), with(`"fleet"`, good), strings.Replace(project, `"demo"`, `"`+strings.Repeat("a", 59)+`"`, 1)}
+	for _, pipeline := range []string{
+		`null`, `"shop"`, `{}`, `{"package":"shop"}`, `{"image":"` + image + `"}`,
+		strings.Replace(good, "{", `{"pool":"builds",`, 1), strings.Replace(good, "shop", "", 1), strings.Replace(good, "shop", "../shop", 1),
+		strings.Replace(good, "shop", "v1:deployables:package:shop", 1), strings.Replace(good, "shop", strings.Repeat("a", 129), 1),
+		strings.Replace(good, "@sha256:", ":", 1), strings.Replace(good, "aaaa", "", 1), strings.Replace(good, "registry.example.test:5000/unit/", "", 1), strings.Replace(good, "unit", `un\"it`, 1),
+	} {
+		bad = append(bad, with(`"generatedChanges"`, pipeline))
+	}
+	for _, project := range bad {
+		if _, err := parseSettings([]byte(project)); err == nil {
+			t.Errorf("accepted %s", project)
+		}
+	}
+}
+
 func TestRequireFullDigestReceipt(t *testing.T) {
 	var sections []string
 	for _, group := range []string{"engine", "os"} {

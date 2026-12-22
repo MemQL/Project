@@ -11,7 +11,6 @@ import (
 // each is a switch on the nodes that need it, and on no other: with the one for
 // reviews, for example, the sites node would let the sites show them.
 func TestFeaturesSwitchOnTheirNodes(t *testing.T) {
-	name := regexp.MustCompile(`(?m)^  name: (.+)$`)
 	on := regexp.MustCompile(`- name: (\w+)\n +value: "on"\n`)
 	sites := []string{"MEMQL_PUBLIC_REQUEST_HEALTH", "MEMQL_CONSENTED_AUDIENCE", "MEMQL_FLEET"}
 	for setting, want := range map[string]map[string][]string{
@@ -22,13 +21,7 @@ func TestFeaturesSwitchOnTheirNodes(t *testing.T) {
 		},
 	} {
 		_, out := rendered(t, strings.Replace(config, "{", "{"+setting, 1))
-		nodes := 0
-		for _, doc := range strings.Split(string(out), "\n---\n") {
-			if !strings.Contains(doc, "kind: Deployment\n") {
-				continue
-			}
-			nodes++
-			node := name.FindStringSubmatch(doc)[1]
+		for node, doc := range nodes(t, out) {
 			var got []string
 			for _, m := range on.FindAllStringSubmatch(doc, -1) {
 				got = append(got, m[1])
@@ -36,9 +29,6 @@ func TestFeaturesSwitchOnTheirNodes(t *testing.T) {
 			if !reflect.DeepEqual(got, want[node]) {
 				t.Errorf("setting %q: %s has %v on, expected %v", setting, node, got, want[node])
 			}
-		}
-		if nodes != 4 {
-			t.Errorf("setting %q: expected four nodes, found %d", setting, nodes)
 		}
 	}
 }

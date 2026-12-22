@@ -109,7 +109,7 @@ func start(dir string, s settings, config, raw []byte, out files) error {
 		}
 		out[name] = data
 	}
-	for _, name := range []string{"access.yaml", "argocd.yaml", "config.env", "ingress.yaml", "kustomization.yaml", "role.yaml", "project.Makefile"} {
+	for _, name := range []string{"access.yaml", "argocd.yaml", "config.env", "ingress.yaml", "kustomization.yaml", "pipeline-isolation.yaml", "pipeline-worker.yaml", "pipelines.md", "role.yaml", "project.Makefile"} {
 		data, err := templates.ReadFile("templates/" + name)
 		if err != nil {
 			return err
@@ -226,7 +226,7 @@ func manifests(s settings, p receipt) (files, error) {
 		return nil, err
 	}
 	out["deploy/argocd/kustomization.yaml"] = []byte("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [application.yaml]\n")
-	for path, name := range map[string]string{
+	paths := map[string]string{
 		"k8s/kustomization.yaml":           "kustomization.yaml",
 		"k8s/config.env":                   "config.env",
 		"k8s/sites/kustomization.yaml":     "role.yaml",
@@ -234,7 +234,13 @@ func manifests(s settings, p receipt) (files, error) {
 		"k8s/workbench/access.yaml":        "access.yaml",
 		"k8s/ingress.yaml":                 "ingress.yaml",
 		"argocd/application.yaml":          "argocd.yaml",
-	} {
+	}
+	if s.HostedPipeline != nil {
+		paths["pipelines/README.md"] = "pipelines.md"
+		paths["pipelines/isolation.yaml"] = "pipeline-isolation.yaml"
+		paths["pipelines/worker.yaml"] = "pipeline-worker.yaml"
+	}
+	for path, name := range paths {
 		tmpl, err := template.New(name).Option("missingkey=error").ParseFS(templates, "templates/"+name)
 		if err != nil {
 			return nil, err

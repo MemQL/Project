@@ -92,6 +92,16 @@ func TestStartAndRenderSharedInstance(t *testing.T) {
 			t.Errorf("unexpected %s", name)
 		}
 	}
+	// Also those of the parts that this project has not turned on.
+	templates, err := os.ReadDir(filepath.Join(starterDir, "instance/templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range templates {
+		if name := "instance/templates/" + file.Name(); read(t, out, name) != read(t, starterDir, name) {
+			t.Errorf("the project has another %s", name)
+		}
+	}
 	rendered := makeIn(t, out, true, "render")
 	if rendered != makeIn(t, out, true, "render") {
 		t.Fatal("render is unstable")

@@ -35,6 +35,16 @@ type settings struct {
 	// Features names the optional parts of MemQL/OS that the project turns
 	// on, from the list below. Without it, all of them stay off.
 	Features []string `json:"features,omitempty"`
+	// HostedPipeline runs the steps that one package's repository declares,
+	// each in a Job without a network, once the package's owner confirms a
+	// run. What an operator applies for it is generated in deploy/pipelines,
+	// with a page on how. Without it, the instance runs none.
+	HostedPipeline *hostedPipeline `json:"hostedPipeline,omitempty"`
+}
+
+type hostedPipeline struct {
+	Package string `json:"package"` // its ID, as in v1:deployables:package:<ID>
+	Image   string `json:"image"`   // what every step runs in, by digest
 }
 
 var (
@@ -44,6 +54,9 @@ var (
 	sha      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	// resourceName is a Kubernetes object name: DNS labels joined by dots.
 	resourceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+	// packageID and jobImage are the forms MemQL/OS accepts for a pipeline.
+	packageID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+	jobImage  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$`)
 )
 
 // A feature is an optional part of MemQL/OS, off until a project names it.
@@ -120,11 +133,12 @@ func fields(raw []byte, allowed map[string]any) bool {
 func parseSettings(raw []byte) (settings, error) {
 	var s settings
 	var issuer, class, network *string
+	var pipeline json.RawMessage
 	if !fields(raw, map[string]any{
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
 		"customDomainIssuer": &issuer, "ingressClass": &class, "buildNetwork": &network,
-		"features": &s.Features,
+		"features": &s.Features, "hostedPipeline": &pipeline,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
 	}
@@ -159,6 +173,19 @@ func parseSettings(raw []byte) (settings, error) {
 	}
 	if !label.MatchString(s.Namespace) || s.Namespace == "argocd" || s.Namespace == "default" || strings.HasPrefix(s.Namespace, "kube-") {
 		return settings{}, errors.New("expected a dedicated namespace")
+	}
+	if pipeline != nil {
+		p := &hostedPipeline{}
+		if !fields(pipeline, map[string]any{"package": &p.Package, "image": &p.Image}) || !packageID.MatchString(p.Package) || !jobImage.MatchString(p.Image) {
+			return settings{}, errors.New("expected the hosted pipeline's package ID and image, by digest")
+		}
+		if !slices.Contains(s.Features, "generatedChanges") {
+			return settings{}, errors.New("the hosted pipeline needs the feature generatedChanges")
+		}
+		if !label.MatchString(s.Namespace + "-jobs") {
+			return settings{}, errors.New("expected a shorter namespace: the pipeline's Jobs run in one with -jobs added")
+		}
+		s.HostedPipeline = p
 	}
 	if !hostname("identity."+s.Domain) || !strings.Contains(s.Domain, ".") || net.ParseIP(s.Domain) != nil {
 		return settings{}, errors.New("expected an instance DNS domain")

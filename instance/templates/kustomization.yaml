@@ -54,6 +54,10 @@ patches:
                 env:
                   - {name: MEMQL_DEPLOYABLES_BUILD_URL, value: "https://workbench:8080"}
                   - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/memql/build-ca"}
+{{- with .HostedPipeline }}
+                  - {name: MEMQL_HOSTED_PIPELINE_IMAGE, value: "{{.Image}}"}
+                  - {name: MEMQL_HOSTED_PIPELINE_NOTIFICATIONS, value: "on"}
+{{- end }}
                 volumeMounts:
                   - {name: build-ca, mountPath: /etc/memql/build-ca, readOnly: true}
             volumes:
@@ -79,6 +83,9 @@ patches:
                 env:
                   - {name: MEMQL_HTTP_TLS_CERT_FILE, value: /etc/memql/workbench/tls.crt}
                   - {name: MEMQL_HTTP_TLS_KEY_FILE, value: /etc/memql/workbench/tls.key}
+{{- with .HostedPipeline }}
+                  - {name: MEMQL_HOSTED_PIPELINE_IMAGE, value: "{{.Image}}"}
+{{- end }}
                   - {name: MEMQL_DEPLOYABLES_BUILD_IMAGE, value: "{{.Images.workbench}}"}
                   - {name: MEMQL_DEPLOYABLES_BUILD_NETWORK, value: "{{.BuildNetwork}}"}
                   - {name: DOCKER_HOST, value: "tcp://builder:2376"}
