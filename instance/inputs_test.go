@@ -48,6 +48,23 @@ func TestCustomDomainIssuerSetting(t *testing.T) {
 	}
 }
 
+func TestIngressClassSetting(t *testing.T) {
+	s, err := parseSettings([]byte(config))
+	if err != nil || s.IngressClass != "" {
+		t.Fatalf("unset class: %q, %v", s.IngressClass, err)
+	}
+	with := func(value string) string { return strings.Replace(config, "{", `{"ingressClass":`+value+`,`, 1) }
+	s, err = parseSettings([]byte(with(`"internal.example"`)))
+	if err != nil || s.IngressClass != "internal.example" {
+		t.Fatalf("class: %q, %v", s.IngressClass, err)
+	}
+	for _, bad := range []string{`null`, `""`, `"Internal"`, `"-internal"`, `"internal-"`, `"internal_example"`, `"a..b"`, `"internal example"`, `"internal\nx: y"`, fmt.Sprintf("%q", strings.Repeat("a", 64)), fmt.Sprintf("%q", strings.Repeat("a.", 127)+"a"), `1`} {
+		if _, err := parseSettings([]byte(with(bad))); err == nil {
+			t.Errorf("accepted class %s", bad)
+		}
+	}
+}
+
 func TestRequireFullDigestReceipt(t *testing.T) {
 	var sections []string
 	for _, group := range []string{"engine", "os"} {

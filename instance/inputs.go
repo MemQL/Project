@@ -22,6 +22,11 @@ type settings struct {
 	// the certificates of custom domains. Without one, custom domains stop
 	// before issuing and say so.
 	CustomDomainIssuer string `json:"customDomainIssuer,omitempty"`
+	// IngressClass names the class of the cluster's ingress-nginx controller
+	// that serves the instance's routes and custom domains. Without one, the
+	// routes name none, which only works where that class is the cluster's
+	// default, and custom domains use nginx.
+	IngressClass string `json:"ingressClass,omitempty"`
 }
 
 var (
@@ -76,11 +81,11 @@ func fields(raw []byte, allowed map[string]any) bool {
 
 func parseSettings(raw []byte) (settings, error) {
 	var s settings
-	var issuer *string
+	var issuer, class *string
 	if !fields(raw, map[string]any{
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
-		"customDomainIssuer": &issuer,
+		"customDomainIssuer": &issuer, "ingressClass": &class,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
 	}
@@ -89,6 +94,12 @@ func parseSettings(raw []byte) (settings, error) {
 			return settings{}, errors.New("expected the name of a certificate issuer")
 		}
 		s.CustomDomainIssuer = *issuer
+	}
+	if class != nil {
+		if len(*class) > 253 || !resourceName.MatchString(*class) {
+			return settings{}, errors.New("expected the name of an ingress class")
+		}
+		s.IngressClass = *class
 	}
 	if !label.MatchString(s.Namespace) || s.Namespace == "argocd" || s.Namespace == "default" || strings.HasPrefix(s.Namespace, "kube-") {
 		return settings{}, errors.New("expected a dedicated namespace")

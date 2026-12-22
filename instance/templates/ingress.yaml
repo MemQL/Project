@@ -18,6 +18,9 @@ kind: Ingress
 metadata:
   name: instance
 spec:
+{{- if .IngressClass}}
+  ingressClassName: "{{.IngressClass}}"
+{{- end}}
   tls:
     - hosts: ["identity.{{.Domain}}", "api.{{.Domain}}"]
       secretName: endpoints-tls
@@ -60,6 +63,9 @@ metadata:
   annotations:
     nginx.ingress.kubernetes.io/backend-protocol: GRPC
 spec:
+{{- if .IngressClass}}
+  ingressClassName: "{{.IngressClass}}"
+{{- end}}
   tls:
     - hosts: ["grpc.{{.Domain}}"]
       secretName: endpoints-tls
