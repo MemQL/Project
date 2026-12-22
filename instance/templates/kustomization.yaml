@@ -38,6 +38,13 @@ patches:
                   - {name: {{.}}, value: "on"}
 {{- end }}
 {{- end }}
+{{- if and (eq $role "identity") $.SignInEmail }}
+                env:
+                  - {name: MEMQL_IDENTITY_BROWSER_ORIGIN, value: "https://os.{{$.Domain}}"}
+                  - {name: MEMQL_IDENTITY_BROWSER_PROVIDER, value: "email"}
+                  - {name: MEMQL_IDENTITY_BROWSER_FROM, value: "{{$.SignInEmail.From}}"}
+                  - {name: MEMQL_IDENTITY_BROWSER_ACS_ENDPOINT, value: "{{$.SignInEmail.Endpoint}}"}
+{{- end }}
 {{- end }}
   # The API must verify the workbench's HTTPS certificate. Mount only the
   # trust anchor here, keeping the server key and the builder off the API.

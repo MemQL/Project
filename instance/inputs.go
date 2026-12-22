@@ -40,11 +40,22 @@ type settings struct {
 	// run. What an operator applies for it is generated in deploy/pipelines,
 	// with a page on how. Without it, the instance runs none.
 	HostedPipeline *hostedPipeline `json:"hostedPipeline,omitempty"`
+	// SignInEmail lets people sign in with a link sent by email, besides
+	// their passkey. The instance's owner first connects the same Azure
+	// resource, with its key, through MemQL/OS's os-deploy email-connection.
+	// Until then the page offers an email that never arrives. Without the
+	// setting, it offers passkeys only.
+	SignInEmail *signInEmail `json:"signInEmail,omitempty"`
 }
 
 type hostedPipeline struct {
 	Package string `json:"package"` // its ID, as in v1:deployables:package:<ID>
 	Image   string `json:"image"`   // what every step runs in, by digest
+}
+
+type signInEmail struct {
+	From     string `json:"from"`     // an address the resource may send from
+	Endpoint string `json:"endpoint"` // the resource's, in Azure Communication Services
 }
 
 var (
@@ -57,6 +68,10 @@ var (
 	// packageID and jobImage are the forms MemQL/OS accepts for a pipeline.
 	packageID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 	jobImage  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[a-f0-9]{64}$`)
+	// sender is a plain email address, and mailEndpoint the form MemQL/OS
+	// accepts for the service that sends sign-in links.
+	sender       = regexp.MustCompile(`^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	mailEndpoint = regexp.MustCompile(`^https://[a-z0-9-]+(\.[a-z0-9-]+)?\.communication\.azure\.com$`)
 )
 
 // A feature is an optional part of MemQL/OS, off until a project names it.
@@ -133,12 +148,12 @@ func fields(raw []byte, allowed map[string]any) bool {
 func parseSettings(raw []byte) (settings, error) {
 	var s settings
 	var issuer, class, network *string
-	var pipeline json.RawMessage
+	var pipeline, email json.RawMessage
 	if !fields(raw, map[string]any{
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
 		"customDomainIssuer": &issuer, "ingressClass": &class, "buildNetwork": &network,
-		"features": &s.Features, "hostedPipeline": &pipeline,
+		"features": &s.Features, "hostedPipeline": &pipeline, "signInEmail": &email,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
 	}
@@ -186,6 +201,13 @@ func parseSettings(raw []byte) (settings, error) {
 			return settings{}, errors.New("expected a shorter namespace: the pipeline's Jobs run in one with -jobs added")
 		}
 		s.HostedPipeline = p
+	}
+	if email != nil {
+		e := &signInEmail{}
+		if !fields(email, map[string]any{"from": &e.From, "endpoint": &e.Endpoint}) || !sender.MatchString(e.From) || !mailEndpoint.MatchString(e.Endpoint) {
+			return settings{}, errors.New("expected the sign-in email's sender address and Azure endpoint, and nothing else")
+		}
+		s.SignInEmail = e
 	}
 	if !hostname("identity."+s.Domain) || !strings.Contains(s.Domain, ".") || net.ParseIP(s.Domain) != nil {
 		return settings{}, errors.New("expected an instance DNS domain")

@@ -125,6 +125,34 @@ func TestHostedPipelineSetting(t *testing.T) {
 	}
 }
 
+func TestSignInEmailSetting(t *testing.T) {
+	with := func(email string) string { return strings.Replace(config, "{", `{"signInEmail":`+email+`,`, 1) }
+	good := `{"from":"no-reply@example.test","endpoint":"https://client.communication.azure.com"}`
+	// Azure puts the region into the names of some resources.
+	for _, email := range []string{good, strings.Replace(good, "client.", "client.europe.", 1), strings.Replace(good, "no-reply", "Shop.no_reply--1", 1)} {
+		if _, err := parseSettings([]byte(with(email))); err != nil {
+			t.Errorf("refused %s: %v", email, err)
+		}
+	}
+	// The sign-in node doesn't start with half of it, or with a sender or an
+	// endpoint in another form. The resource's key has no place here.
+	bad := []string{
+		`null`, `"no-reply@example.test"`, `{}`, `{"from":"no-reply@example.test"}`, `{"endpoint":"https://client.communication.azure.com"}`,
+		strings.Replace(good, "{", `{"accessKey":"fixture",`, 1),
+	}
+	for _, from := range []string{"", " no-reply@example.test", "no-reply", "@example.test", "no-reply@", "no-reply@example", "no-reply@example.test.", ".no-reply@example.test", "no..reply@example.test", "a@b@example.test", "Shop <no-reply@example.test>", "no-reply@example.test,b@example.test", `no\"reply@example.test`, `no-reply@example.test\n`} {
+		bad = append(bad, strings.Replace(good, "no-reply@example.test", from, 1))
+	}
+	for _, endpoint := range []string{"", " https://client.communication.azure.com", "http://client.communication.azure.com", "client.communication.azure.com", "https://communication.azure.com", "https://client.communication.azure.com/", "https://client.communication.azure.com:443", "https://client.communication.azure.com?a=b", "https://user@client.communication.azure.com", "https://client.communication.azure.com.example.test", "https://client-communication.azure.com", `https://client.communication.azure.com\n`} {
+		bad = append(bad, strings.Replace(good, "https://client.communication.azure.com", endpoint, 1))
+	}
+	for _, email := range bad {
+		if _, err := parseSettings([]byte(with(email))); err == nil {
+			t.Errorf("accepted %s", email)
+		}
+	}
+}
+
 func TestRequireFullDigestReceipt(t *testing.T) {
 	var sections []string
 	for _, group := range []string{"engine", "os"} {
