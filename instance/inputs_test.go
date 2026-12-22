@@ -153,6 +153,39 @@ func TestSignInEmailSetting(t *testing.T) {
 	}
 }
 
+func TestSalesReportSetting(t *testing.T) {
+	with := func(report string) string { return strings.Replace(config, "{", `{"salesReport":`+report+`,`, 1) }
+	const store = "self/shop/example.myshopify.com"
+	reader := strings.Repeat("a", 64)
+	good := `{"developmentStore":"` + store + `","readers":["` + reader + `"]}`
+	for _, report := range []string{good, strings.Replace(good, `"]`, `","`+strings.Repeat("0", 64)+`"]`, 1), strings.Replace(good, "self/shop/", "Unit-1/Shop_2/", 1)} {
+		if _, err := parseSettings([]byte(with(report))); err != nil {
+			t.Errorf("refused %s: %v", report, err)
+		}
+	}
+	// One malformed reader would shut out all of them, and the shop's
+	// credentials have no place here.
+	bad := []string{
+		`null`, `"` + store + `"`, `{}`, `{"developmentStore":"` + store + `"}`, `{"readers":["` + reader + `"]}`,
+		strings.Replace(good, "{", `{"client_secret":"fixture",`, 1), strings.Replace(good, `["`+reader+`"]`, `[]`, 1), strings.Replace(good, `["`+reader+`"]`, `"`+reader+`"`, 1),
+	}
+	for _, other := range []string{"", "self/someone", reader[1:], reader + "a", strings.ToUpper(reader), reader + "," + reader, " " + reader, reader + `\n`} {
+		bad = append(bad, strings.Replace(good, `"]`, `","`+other+`"]`, 1))
+	}
+	for _, other := range []string{
+		"", "self/shop", "example.myshopify.com", "self/example.myshopify.com", "self//example.myshopify.com", "/shop/example.myshopify.com", store + "/", "a/" + store, " " + store, store + `\n`,
+		"v1:accounts:account:self/shop/example.myshopify.com", strings.Repeat("a", 129) + "/shop/example.myshopify.com", "self/" + strings.Repeat("a", 129) + "/example.myshopify.com", `self/sh\"op/example.myshopify.com`,
+		"self/shop/example.test", "self/shop/myshopify.com", "self/shop/.myshopify.com", "self/shop/-a.myshopify.com", "self/shop/a.b.myshopify.com", "self/shop/Example.myshopify.com", "self/shop/example-myshopify.com", "self/shop/example.myshopify.com.example.test",
+	} {
+		bad = append(bad, strings.Replace(good, store, other, 1))
+	}
+	for _, report := range bad {
+		if _, err := parseSettings([]byte(with(report))); err == nil {
+			t.Errorf("accepted %s", report)
+		}
+	}
+}
+
 func TestRequireFullDigestReceipt(t *testing.T) {
 	var sections []string
 	for _, group := range []string{"engine", "os"} {

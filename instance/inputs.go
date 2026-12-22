@@ -46,6 +46,13 @@ type settings struct {
 	// Until then the page offers an email that never arrives. Without the
 	// setting, it offers passkeys only.
 	SignInEmail *signInEmail `json:"signInEmail,omitempty"`
+	// SalesReport shows the sales of one Shopify development store to the
+	// people it names. A container beside the API reads them from the shop
+	// every 15 minutes. An operator first puts the credentials of the shop's
+	// app into the secret commerce-sandbox-reader, under the key credentials,
+	// in the form that MemQL/OS's commerceapp/README.md gives. A new API node
+	// waits for that secret. Without the setting, nobody sees any sales.
+	SalesReport *salesReport `json:"salesReport,omitempty"`
 }
 
 type hostedPipeline struct {
@@ -56,6 +63,11 @@ type hostedPipeline struct {
 type signInEmail struct {
 	From     string `json:"from"`     // an address the resource may send from
 	Endpoint string `json:"endpoint"` // the resource's, in Azure Communication Services
+}
+
+type salesReport struct {
+	Store   string   `json:"developmentStore"` // ACCOUNT/STORE/SHOP.myshopify.com
+	Readers []string `json:"readers"`          // the SHA-256 of ACCOUNT/USER, for each person
 }
 
 var (
@@ -72,6 +84,8 @@ var (
 	// accepts for the service that sends sign-in links.
 	sender       = regexp.MustCompile(`^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	mailEndpoint = regexp.MustCompile(`^https://[a-z0-9-]+(\.[a-z0-9-]+)?\.communication\.azure\.com$`)
+	// shop is a store as MemQL/OS names it for the sales report.
+	shop = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}/[a-zA-Z0-9_-]{1,128}/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com$`)
 )
 
 // A feature is an optional part of MemQL/OS, off until a project names it.
@@ -148,12 +162,12 @@ func fields(raw []byte, allowed map[string]any) bool {
 func parseSettings(raw []byte) (settings, error) {
 	var s settings
 	var issuer, class, network *string
-	var pipeline, email json.RawMessage
+	var pipeline, email, report json.RawMessage
 	if !fields(raw, map[string]any{
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
 		"customDomainIssuer": &issuer, "ingressClass": &class, "buildNetwork": &network,
-		"features": &s.Features, "hostedPipeline": &pipeline, "signInEmail": &email,
+		"features": &s.Features, "hostedPipeline": &pipeline, "signInEmail": &email, "salesReport": &report,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
 	}
@@ -208,6 +222,13 @@ func parseSettings(raw []byte) (settings, error) {
 			return settings{}, errors.New("expected the sign-in email's sender address and Azure endpoint, and nothing else")
 		}
 		s.SignInEmail = e
+	}
+	if report != nil {
+		r := &salesReport{}
+		if !fields(report, map[string]any{"developmentStore": &r.Store, "readers": &r.Readers}) || !shop.MatchString(r.Store) || len(r.Readers) == 0 || slices.ContainsFunc(r.Readers, func(d string) bool { return !sha.MatchString(d) }) {
+			return settings{}, errors.New("expected the sales report's development store and the digests of its readers, and nothing else")
+		}
+		s.SalesReport = r
 	}
 	if !hostname("identity."+s.Domain) || !strings.Contains(s.Domain, ".") || net.ParseIP(s.Domain) != nil {
 		return settings{}, errors.New("expected an instance DNS domain")

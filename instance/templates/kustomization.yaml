@@ -72,6 +72,54 @@ patches:
                 secret:
                   secretName: workbench-tls
                   items: [{key: ca.crt, path: ca.crt}]
+{{- with .SalesReport }}
+  # The API shows the sales of the project's development store. A container
+  # beside it reads them from the shop, and leaves only totals in the memory
+  # they share. It alone gets the shop's credentials, and it gets none of the
+  # instance's own secrets.
+  - target: {kind: Deployment, name: api, labelSelector: "!app.kubernetes.io/name"}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: api}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: node
+                env:
+                  - {name: MEMQL_COMMERCE_READERS_SHA256, value: "{{range $i, $reader := .Readers}}{{if $i}},{{end}}{{$reader}}{{end}}"}
+                  - {name: MEMQL_COMMERCE_DIR, value: /run/sales/data}
+                  - {name: MEMQL_COMMERCE_DEVELOPMENT_STORE, value: "{{.Store}}"}
+                volumeMounts:
+                  - {name: sales-report, mountPath: /run/sales, readOnly: true}
+              - name: commerce-reader
+                image: "{{$.Images.api}}"
+                imagePullPolicy: Always
+                args: [commerce-reader]
+                env:
+                  - {name: MEMQL_COMMERCE_REFERENCES, value: "on"}
+                  - {name: MEMQL_COMMERCE_DIR, value: /run/sales/data}
+                  - {name: MEMQL_COMMERCE_DEVELOPMENT_STORE, value: "{{.Store}}"}
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities: {drop: [ALL]}
+                resources:
+                  requests: {cpu: 10m, memory: 32Mi}
+                  limits: {cpu: 250m, memory: 160Mi}
+                volumeMounts:
+                  - {name: sales-report, mountPath: /run/sales}
+                  - {name: sales-source, mountPath: /etc/commerce, readOnly: true}
+            volumes:
+              - name: sales-report
+                emptyDir: {medium: Memory, sizeLimit: 12Mi}
+              - name: sales-source
+                secret:
+                  secretName: commerce-sandbox-reader
+                  defaultMode: 288 # 0440
+                  items: [{key: credentials, path: credentials}]
+{{- end }}
   # The isolated daemon is provisioned separately and must have the project's
   # build network, and the pinned build image preloaded. The worker streams
   # input and output over mTLS, with the certificate that cert-manager keeps in
