@@ -65,6 +65,23 @@ func TestIngressClassSetting(t *testing.T) {
 	}
 }
 
+func TestBuildNetworkSetting(t *testing.T) {
+	s, err := parseSettings([]byte(config))
+	if err != nil || s.BuildNetwork != "none" {
+		t.Fatalf("unset network: %q, %v", s.BuildNetwork, err)
+	}
+	with := func(value string) string { return strings.Replace(config, "{", `{"buildNetwork":`+value+`,`, 1) }
+	s, err = parseSettings([]byte(with(`"npm-only"`)))
+	if err != nil || s.BuildNetwork != "npm-only" {
+		t.Fatalf("network: %q, %v", s.BuildNetwork, err)
+	}
+	for _, bad := range []string{`null`, `""`, `"host"`, `"bridge"`, `"default"`, `"container:other"`, `"a/b"`, `"-npm"`, `"npm only"`, `"npm\nx: y"`, `"npm\"x"`, `1`} {
+		if _, err := parseSettings([]byte(with(bad))); err == nil {
+			t.Errorf("accepted network %s", bad)
+		}
+	}
+}
+
 func TestRequireFullDigestReceipt(t *testing.T) {
 	var sections []string
 	for _, group := range []string{"engine", "os"} {

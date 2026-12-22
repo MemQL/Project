@@ -295,8 +295,15 @@ func checkInstance(t *testing.T, raw string, pins map[string]string) {
 				if at(t, volume, "name") == "files" && at(t, volume, "persistentVolumeClaim", "claimName") == "instance-files" {
 					storage = true
 				}
-				if at(t, volume, "name") == "builder" && name != "workbench" {
-					t.Fatal("builder credentials exposed")
+				if at(t, volume, "name") == "builder" {
+					if name != "workbench" {
+						t.Fatal("builder credentials exposed")
+					}
+					// The names cert-manager gives a certificate, as the files Docker reads.
+					want := []any{object{"key": "ca.crt", "path": "ca.pem"}, object{"key": "tls.crt", "path": "cert.pem"}, object{"key": "tls.key", "path": "key.pem"}}
+					if got := at(t, volume, "secret", "items"); !reflect.DeepEqual(got, want) {
+						t.Errorf("the builder's certificate is mounted as %v", got)
+					}
 				}
 			}
 			if !storage {

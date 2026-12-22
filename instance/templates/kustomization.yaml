@@ -55,8 +55,10 @@ patches:
                 secret:
                   secretName: workbench-tls
                   items: [{key: ca.crt, path: ca.crt}]
-  # The isolated daemon is provisioned separately and must have the pinned
-  # build image preloaded. The worker streams input and output over mTLS.
+  # The isolated daemon is provisioned separately and must have the project's
+  # build network, and the pinned build image preloaded. The worker streams
+  # input and output over mTLS, with the certificate that cert-manager keeps in
+  # workbench-builder.
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
@@ -72,7 +74,7 @@ patches:
                   - {name: MEMQL_HTTP_TLS_CERT_FILE, value: /etc/memql/workbench/tls.crt}
                   - {name: MEMQL_HTTP_TLS_KEY_FILE, value: /etc/memql/workbench/tls.key}
                   - {name: MEMQL_DEPLOYABLES_BUILD_IMAGE, value: "{{.Images.workbench}}"}
-                  - {name: MEMQL_DEPLOYABLES_BUILD_NETWORK, value: "none"}
+                  - {name: MEMQL_DEPLOYABLES_BUILD_NETWORK, value: "{{.BuildNetwork}}"}
                   - {name: DOCKER_HOST, value: "tcp://builder:2376"}
                   - {name: DOCKER_TLS_VERIFY, value: "1"}
                   - {name: DOCKER_CERT_PATH, value: /etc/memql/builder}
@@ -86,6 +88,6 @@ patches:
                 secret:
                   secretName: workbench-builder
                   items:
-                    - {key: ca.pem, path: ca.pem}
-                    - {key: cert.pem, path: cert.pem}
-                    - {key: key.pem, path: key.pem}
+                    - {key: ca.crt, path: ca.pem}
+                    - {key: tls.crt, path: cert.pem}
+                    - {key: tls.key, path: key.pem}

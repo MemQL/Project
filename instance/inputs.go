@@ -27,6 +27,10 @@ type settings struct {
 	// routes name none, which only works where that class is the cluster's
 	// default, and custom domains use nginx.
 	IngressClass string `json:"ingressClass,omitempty"`
+	// BuildNetwork names the Docker network that site builds run on, such as
+	// one that reaches only a package registry. The isolated daemon has to
+	// have it. Without one, builds have no network.
+	BuildNetwork string `json:"buildNetwork,omitempty"`
 }
 
 var (
@@ -81,11 +85,11 @@ func fields(raw []byte, allowed map[string]any) bool {
 
 func parseSettings(raw []byte) (settings, error) {
 	var s settings
-	var issuer, class *string
+	var issuer, class, network *string
 	if !fields(raw, map[string]any{
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
-		"customDomainIssuer": &issuer, "ingressClass": &class,
+		"customDomainIssuer": &issuer, "ingressClass": &class, "buildNetwork": &network,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
 	}
@@ -100,6 +104,14 @@ func parseSettings(raw []byte) (settings, error) {
 			return settings{}, errors.New("expected the name of an ingress class")
 		}
 		s.IngressClass = *class
+	}
+	s.BuildNetwork = "none"
+	if network != nil {
+		// The workbench refuses Docker's shared networks too, at every build.
+		if !part.MatchString(*network) || *network == "host" || *network == "bridge" || *network == "default" {
+			return settings{}, errors.New("expected the name of an isolated build network")
+		}
+		s.BuildNetwork = *network
 	}
 	if !label.MatchString(s.Namespace) || s.Namespace == "argocd" || s.Namespace == "default" || strings.HasPrefix(s.Namespace, "kube-") {
 		return settings{}, errors.New("expected a dedicated namespace")
