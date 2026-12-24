@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type settings struct {
@@ -53,6 +55,29 @@ type settings struct {
 	// in the form that MemQL/OS's commerceapp/README.md gives. A new API node
 	// waits for that secret. Without the setting, nobody sees any sales.
 	SalesReport *salesReport `json:"salesReport,omitempty"`
+	// Assistants lists the programs that may act for a person who approved
+	// them, each with the fields of the engine's MEMQL_ASSISTANT_CLIENTS:
+	//
+	//	"assistants": [{"clientId": "https://assistant.example/client.json",
+	//	  "redirectURIs": ["https://assistant.example/callback"],
+	//	  "name": "Helper", "assistant": "helper"}]
+	//
+	// With an entry, the instance takes that list, and assistants work at
+	// https://api.<domain>/mcp. Add it only once every node of the instance
+	// runs a release that knows assistants: an older one refuses them. Taking
+	// the list out switches them off. Before the instance goes back to an
+	// older release, let people end their connections, on a page that is there
+	// only while assistants are on, and then take the list out.
+	Assistants []assistantClient `json:"assistants,omitempty"`
+}
+
+// assistantClient is one entry, in the engine's own words. name is what a page
+// calls it, and may be left out. assistant is its label.
+type assistantClient struct {
+	ClientID     string   `json:"clientId"`
+	RedirectURIs []string `json:"redirectURIs"`
+	Name         string   `json:"name,omitempty"`
+	Assistant    string   `json:"assistant"`
 }
 
 type hostedPipeline struct {
@@ -86,6 +111,8 @@ var (
 	mailEndpoint = regexp.MustCompile(`^https://[a-z0-9-]+(\.[a-z0-9-]+)?\.communication\.azure\.com$`)
 	// shop is a store as MemQL/OS names it for the sales report.
 	shop = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}/[a-zA-Z0-9_-]{1,128}/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com$`)
+	// assistantLabel is the engine's form of an assistant's label.
+	assistantLabel = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 )
 
 // A feature is an optional part of MemQL/OS, off until a project names it.
@@ -159,15 +186,96 @@ func fields(raw []byte, allowed map[string]any) bool {
 	return true
 }
 
+// longestLine is the longest line that Kustomize reads from an env file. It
+// drops a longer one without saying so.
+const longestLine = 64<<10 - 1
+
+// altered reports whether Kustomize would change or drop the character on its
+// way to a node, or fail on it.
+func altered(r rune) bool {
+	return unicode.IsControl(r) || r == 0xfffe || r == 0xffff
+}
+
+// parseAssistants refuses what a node would refuse when it starts, and what
+// would not reach it as written. The rules for a node are the engine's,
+// repeated here: the generator does not depend on it.
+// operator is the client that the instance registers itself.
+func parseAssistants(raw []byte, operator string) ([]assistantClient, error) {
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil, errors.New("expected assistants to be a list")
+	}
+	var list []assistantClient
+	for i, entry := range entries {
+		var c assistantClient
+		bad := func(field, why string, args ...any) ([]assistantClient, error) {
+			return nil, fmt.Errorf("assistants[%d]%s: "+why, append([]any{i, field}, args...)...)
+		}
+		if !fields(entry, map[string]any{"clientId": &c.ClientID, "redirectURIs": &c.RedirectURIs, "name": &c.Name, "assistant": &c.Assistant}) {
+			return bad("", "expected clientId, redirectURIs, name and assistant, each at most once, and nothing else")
+		}
+		for _, f := range []struct {
+			field  string
+			values []string
+		}{{".clientId", []string{c.ClientID}}, {".redirectURIs", c.RedirectURIs}, {".name", []string{c.Name}}, {".assistant", []string{c.Assistant}}} {
+			for _, v := range f.values {
+				if at := strings.IndexFunc(v, altered); at >= 0 {
+					r, _ := utf8.DecodeRuneInString(v[at:])
+					return bad(f.field, "%q has the character %U, which would not reach a node as written", v, r)
+				}
+			}
+		}
+		switch {
+		case c.ClientID == "":
+			return bad(".clientId", "expected the client's ID")
+		case c.ClientID == operator:
+			return bad(".clientId", "%q is the instance's registered client, which is no assistant", c.ClientID)
+		case slices.ContainsFunc(list, func(o assistantClient) bool { return o.ClientID == c.ClientID }):
+			return bad(".clientId", "%q is listed twice", c.ClientID)
+		case !assistantLabel.MatchString(c.Assistant):
+			return bad(".assistant", "expected a label: a lowercase letter, then at most 31 lowercase letters, digits or hyphens")
+		case len(c.RedirectURIs) == 0:
+			return bad(".redirectURIs", "expected a callback")
+		}
+		for _, callback := range c.RedirectURIs {
+			u, err := url.Parse(callback)
+			switch {
+			case strings.Contains(callback, "*"):
+				return bad(".redirectURIs", "%q has a wildcard: list every callback", callback)
+			case err != nil || u.Hostname() == "" || u.Scheme != "https" && !(u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, strings.ToLower(u.Hostname()))):
+				return bad(".redirectURIs", "%q must be an https URL (http only on localhost, 127.0.0.1 and [::1])", callback)
+			case u.User != nil || strings.Contains(callback, "#"):
+				return bad(".redirectURIs", "%q must have no user or fragment", callback)
+			}
+		}
+		list = append(list, c)
+	}
+	line, err := settings{Assistants: list}.AssistantClients()
+	if err != nil {
+		return nil, err
+	}
+	if n := len("MEMQL_ASSISTANT_CLIENTS=" + line); n > longestLine {
+		return nil, fmt.Errorf("assistants: the list makes a line of %d bytes, and Kustomize reads at most %d", n, longestLine)
+	}
+	return list, nil
+}
+
+// AssistantClients is the list as the engine reads it, on one line.
+func (s settings) AssistantClients() (string, error) {
+	raw, err := json.Marshal(s.Assistants)
+	return string(raw), err
+}
+
 func parseSettings(raw []byte) (settings, error) {
 	var s settings
 	var issuer, class, network *string
-	var pipeline, email, report json.RawMessage
+	var pipeline, email, report, assistants json.RawMessage
 	if !fields(raw, map[string]any{
 		"namespace": &s.Namespace, "domain": &s.Domain,
 		"repository": &s.Repository, "revision": &s.Revision, "operatorClient": &s.Operator,
 		"customDomainIssuer": &issuer, "ingressClass": &class, "buildNetwork": &network,
 		"features": &s.Features, "hostedPipeline": &pipeline, "signInEmail": &email, "salesReport": &report,
+		"assistants": &assistants,
 	}) {
 		return settings{}, errors.New("invalid project settings JSON")
 	}
@@ -256,6 +364,11 @@ func parseSettings(raw []byte) (settings, error) {
 	}
 	if !cleanName(s.Operator) || len(s.Operator) > 128 {
 		return settings{}, errors.New("invalid operator client ID")
+	}
+	if assistants != nil {
+		if s.Assistants, err = parseAssistants(assistants, s.Operator); err != nil {
+			return settings{}, err
+		}
 	}
 	return s, nil
 }

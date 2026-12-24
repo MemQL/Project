@@ -16,6 +16,17 @@ patches:
       kind: PersistentVolumeClaim
       metadata: {name: instance-files}
       $patch: delete
+  # A node that is told to stop finishes what it has in hand and tells the
+  # others. Kubernetes would give it 30 seconds.
+  - target: {kind: Deployment}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: node}
+      spec:
+        template:
+          spec:
+            terminationGracePeriodSeconds: 60
 {{- range $role, $image := .Images }}
   - target: {kind: Deployment, name: {{$role}}, labelSelector: "{{if eq $role "api"}}!app.kubernetes.io/name{{else if ne $role "identity"}}app.kubernetes.io/name={{$role}}{{end}}"}
     patch: |-
